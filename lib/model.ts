@@ -5,7 +5,12 @@
 // ("off-list"), and 143 rankable protocols below the floor. Bridge,
 // staked / liquid-staking and CEX protocols are set aside, never ranked:
 // a bridge or a staked receipt is not a protocol waiting for a token.
-// v2 board: 202 rows. The ledger in buildRadar accounts for all 758
+// v3 board: 202 rows, plus a 200-refit bootstrap rank range per row, a
+// per-term "how the figure is made" breakdown, 7 nearest priced peers
+// per row (from the comps, now named), and a 10-step farm plan with a
+// test deposit, an exit rule and a farm log. The model itself is
+// unchanged from v2: same value fit, same odds (years + category share),
+// same verdicts. The ledger in buildRadar accounts for all 758
 // snapshot protocols in exactly one group.
 //
 // Implied value is fitted from the snapshot's own figures, in every run:
@@ -19,6 +24,13 @@
 //   implied = launch * odds          (the odds-weighted value; what the
 //            board ranks by, like the leading entries do)
 //   expected = implied
+//
+// The figure is shown factor by factor in the detail view (see
+// figureBreakdown): TVL, then the 2-week projection, then the size
+// curve, then seasoning, then odds. The bootstrap refits the OLS curve
+// 200 times on resampled comps (seeded PRNG, no Math.random) and records
+// each row's lowest and highest rank, so the detail view can say how
+// stable a rank is.
 //
 // The snapshot carries market cap, not FDV, so the curve is fitted on
 // market cap and the dashboard says so honestly. No protocol name is ever
@@ -168,10 +180,15 @@ export interface BoardRow {
     intercept: number;
     slope: number;
     growth_pct: number;
+    growth_multiplier: number;
     tvl_projected_usd: number;
+    curve_value_usd: number;
+    base_multiple: number;
     maturity_multiplier: number;
     age_days: number | null;
   };
+  rank_lo: number;
+  rank_hi: number;
   farm_steps: string[];
 }
 
@@ -206,6 +223,10 @@ export interface RadarRow {
   farm_steps: string[];
   growth_multiplier: number;
   maturity_multiplier: number;
+  curve_value_usd: number;
+  base_multiple: number;
+  rank_lo: number;
+  rank_hi: number;
 }
 
 export interface LiveRow {
@@ -216,6 +237,13 @@ export interface LiveRow {
   tvl_usd: number;
   mcap_usd: number | null;
   change_7d: number | null;
+}
+
+export interface CompRow {
+  tvl: number;
+  mcap: number;
+  name: string;
+  category: string | null;
 }
 
 export interface RadarData {
@@ -232,7 +260,7 @@ export interface RadarData {
   ledger: LedgerGroup[];
   ledger_total: number;
   checksum: string;
-  comps: number[][];
+  comps: CompRow[];
   scenario: typeof SCENARIO;
   watchlist_size: number;
   watchlist: string[];
@@ -348,10 +376,64 @@ function maturity(age: number | null): number {
   return 0.8 + 0.2 * (Math.min(Math.max(a, 0), 1095) / 1095);
 }
 
+function curveValue(fit: { intercept: number; slope: number }, tvlProjected: number): number {
+  return 10 ** (fit.intercept + fit.slope * Math.log10(Math.max(1, tvlProjected)));
+}
+
 function launchValue(fit: { intercept: number; slope: number }, p: SnapshotProtocol, age: number | null, useProj: boolean, useSeason: boolean): number {
   const tvl = useProj ? projectedTvl(p) : p.tvl_usd;
-  const curve = 10 ** (fit.intercept + fit.slope * Math.log10(Math.max(1, tvl)));
+  const curve = curveValue(fit, tvl);
   return curve * (useSeason ? maturity(age) : 1);
+}
+
+// Fitted market-cap / TVL multiple at $100M TVL: one number that reads
+// the curve. Slope below 1 means bigger protocols carry a lower multiple.
+function baseMultiple(fit: { intercept: number; slope: number }): number {
+  return curveValue(fit, 100_000_000) / 100_000_000;
+}
+
+// ---- bootstrap: 200 refits on resampled comps, rank range per row ----
+// Seeded PRNG (mulberry32), never Math.random: the same seed gives the
+// same resamples in every run, so board.json is byte-identical run to run.
+// Only the value curve is refitted; launch odds are the published odds
+// (they do not move with the curve), so each refit's rank comes from
+// launch(refit) x odds, ranked the same way as the board.
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface ScoredRow { p: SnapshotProtocol; age: number | null; oddsVal: number; }
+
+function bootstrapRanks(points: Point[], scored: ScoredRow[]): Map<string, { lo: number; hi: number }> {
+  const rng = mulberry32(0x52414441); // 'RADA', fixed seed
+  const n = points.length;
+  const out = new Map<string, { lo: number; hi: number }>();
+  for (const s of scored) out.set(s.p.slug, { lo: Number.POSITIVE_INFINITY, hi: 0 });
+  const implied = new Array<number>(scored.length);
+  const order = scored.map((_, i) => i);
+  for (let b = 0; b < 200; b++) {
+    const sample: Point[] = [];
+    for (let i = 0; i < n; i++) sample.push(points[Math.floor(rng() * n)]!);
+    const f = ols(sample);
+    for (let i = 0; i < scored.length; i++) {
+      const s = scored[i]!;
+      implied[i] = Math.max(1, launchValue(f, s.p, s.age, true, true) * s.oddsVal);
+    }
+    order.sort((a, b) => implied[b]! - implied[a]! || (scored[a]!.p.slug < scored[b]!.p.slug ? -1 : 1));
+    for (let r = 0; r < order.length; r++) {
+      const rec = out.get(scored[order[r]!]!.p.slug)!;
+      const rank = r + 1;
+      if (rank < rec.lo) rec.lo = rank;
+      if (rank > rec.hi) rec.hi = rank;
+    }
+  }
+  return out;
 }
 
 // ---- value ladder: sequential residual terms on top of the size curve ----
@@ -823,17 +905,21 @@ function farmSteps(p: SnapshotProtocol, age: number | null, verdict: string, lau
   const chain = chainOf(p);
   const hold = holdDaysFor(age);
   const gas = gasPerTx(chain);
+  const exitTvl = Math.round(p.tvl_usd * 0.83);
   const pays = econ.paysFrom === null
     ? 'it never beats a T-bill at any ticket size'
     : `it pays from a $${econ.paysFrom.toLocaleString('en-US')} ticket`;
   return [
     { text: 'Use a fresh wallet that holds only the funds you plan to farm, and keep its seed phrase offline.', cost: 'under $3 of gas for the first transaction', time: '5 minutes' },
+    { text: `Send a $100 test deposit to ${p.name} on ${chain} first and check the receipt lands before you send the rest of the $${capital}.`, cost: `about $${gas} of gas`, time: '10 minutes' },
     { text: actionFor(p, capital, chain), cost: `$${capital} of capital and about $${gas} of gas`, time: '15 minutes to set up' },
     { text: `Do a second, different qualifying action on ${p.name}, such as a swap, a vote or a second deposit on ${chain}.`, cost: `about $${gas} of gas`, time: '10 minutes' },
     { text: `Make one qualifying action each week for ${SCENARIO.horizon_weeks} weeks, such as a deposit, a borrow, a swap or a vote.`, cost: `about $${gas} of gas a week`, time: '10 minutes a week' },
     { text: `Hold the position for at least ${hold} days so the activity is counted in more than one snapshot.`, cost: `the $${capital} stays in the position`, time: `${hold} days` },
+    { text: `Exit rule: withdraw if ${p.name}'s TVL falls below ${fmtUsdShort(exitTvl)} — 17% under today's ${fmtUsdShort(p.tvl_usd)} — or if withdrawals pause; do not wait for a recovery.`, cost: 'no fee to check', time: '5 minutes a week' },
     { text: `Before you withdraw, open the protocol's own points or rewards page and claim only from the link it publishes.`, cost: 'no fee to check, and never pay to claim', time: '10 minutes' },
-    { text: `Verdict: ${verdict} — launch value ${fmtUsdShort(launch)} at ${(odds * 100).toFixed(0)}% odds, expected ${fmtUsdShort(expected)}. On a $${capital} ticket the expected slice is ${fmtUsdShort(econ.slice)}, gas $${econ.gas}, T-bill cost $${econ.opp}, net ${fmtMoney(econ.net)} (${fmtMoney(econ.netPerHour)}/hour over ${econ.hours}h) — ${pays}. Write the wallet, dates and every transaction in a farm log.`, cost: 'nothing but the log', time: '5 minutes' },
+    { text: 'Keep a farm log from the first transaction: the date, transaction hash, asset and dollar value of every top-up, claim and withdrawal, plus the wallet address.', cost: 'nothing but the log', time: '5 minutes' },
+    { text: `Verdict: ${verdict} — launch value ${fmtUsdShort(launch)} at ${(odds * 100).toFixed(0)}% odds, expected ${fmtUsdShort(expected)}. On a $${capital} ticket the expected slice is ${fmtUsdShort(econ.slice)}, gas $${econ.gas}, T-bill cost $${econ.opp}, net ${fmtMoney(econ.net)} (${fmtMoney(econ.netPerHour)}/hour over ${econ.hours}h) — ${pays}.`, cost: 'nothing', time: '5 minutes' },
   ];
 }
 
@@ -846,7 +932,7 @@ export function liveRows(snapshot: Snapshot): LiveRow[] {
 }
 
 export function buildBoard(snapshot: Snapshot): BoardRow[] {
-  const { fit } = fitComps(snapshot);
+  const { fit, points } = fitComps(snapshot);
   const odds = oddsLadder(snapshot);
   const model = odds.model;
   const scored = snapshot.protocols
@@ -864,6 +950,8 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
       return { p, age, launch, oddsVal, catShare, implied, hold, gasTx, econ, flags, killers };
     });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
+  const boot = bootstrapRanks(points, scored);
+  const baseMult = Math.round(baseMultiple(fit) * 10000) / 10000;
   return scored.map((s, i) => ({
     rank: i + 1,
     slug: s.p.slug,
@@ -899,10 +987,15 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
       intercept: Math.round(fit.intercept * 10000) / 10000,
       slope: Math.round(fit.slope * 10000) / 10000,
       growth_pct: growthPct(s.p),
+      growth_multiplier: Math.round((1 + growthPct(s.p) / 100) ** 2 * 10000) / 10000,
       tvl_projected_usd: Math.round(projectedTvl(s.p)),
+      curve_value_usd: Math.max(1, Math.round(curveValue(fit, projectedTvl(s.p)))),
+      base_multiple: baseMult,
       maturity_multiplier: Math.round(maturity(s.age) * 10000) / 10000,
       age_days: s.age,
     },
+    rank_lo: boot.get(s.p.slug)!.lo,
+    rank_hi: boot.get(s.p.slug)!.hi,
     farm_steps: farmSteps(s.p, s.age, s.econ.verdict, s.launch, s.implied, s.oddsVal, s.econ, SCENARIO.capital_usd).map(stepText),
   }));
 }
@@ -922,6 +1015,10 @@ export function radarRow(row: BoardRow): RadarRow {
     red_flags: row.red_flags, killers: row.killers, farm_steps: row.farm_steps,
     growth_multiplier: Math.round((1 + row.model.growth_pct / 100) ** 2 * 10000) / 10000,
     maturity_multiplier: row.model.maturity_multiplier,
+    curve_value_usd: row.model.curve_value_usd,
+    base_multiple: row.model.base_multiple,
+    rank_lo: row.rank_lo,
+    rank_hi: row.rank_hi,
   };
 }
 
@@ -957,7 +1054,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       base_rate: Math.round(oLadder.model.overall * 1000) / 1000,
     },
     ledger, ledger_total: ledgerTotal, checksum: checksum(board),
-    comps: points.map((pt) => [Math.round(pt.p.tvl_usd), Math.round(pt.p.mcap_usd!)]),
+    comps: points.map((pt) => ({ tvl: Math.round(pt.p.tvl_usd), mcap: Math.round(pt.p.mcap_usd!), name: pt.p.name, category: pt.p.category })),
     scenario: SCENARIO,
     watchlist_size: snapshot.watchlist.length, watchlist: snapshot.watchlist,
     board_size: board.length,

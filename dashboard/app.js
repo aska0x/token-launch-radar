@@ -209,7 +209,7 @@
   }
   function scatter() {
     var W = 960, H = 300, padL = 64, padB = 34, padT = 12, padR = 12;
-    var pts = DATA.comps.map(function (c) { return { x: Math.log10(c[0]), y: Math.log10(c[1]), kind: 'comp' }; });
+    var pts = DATA.comps.map(function (c) { return { x: Math.log10(c.tvl), y: Math.log10(c.mcap), kind: 'comp', name: c.name }; });
     DATA.rows.forEach(function (r) { pts.push({ x: Math.log10(r.tvl_usd), y: Math.log10(r.launch_value_usd), kind: 'pre', row: r }); });
     var xs = pts.map(function (p) { return p.x; }), ys = pts.map(function (p) { return p.y; });
     var x0 = Math.floor(Math.min.apply(null, xs)), x1 = Math.ceil(Math.max.apply(null, xs));
@@ -230,7 +230,7 @@
     svg += '<line x1="' + fx0 + '" y1="' + fy0 + '" x2="' + fx1 + '" y2="' + fy1 + '" stroke="#0f7a5a" stroke-width="2"/>';
     pts.forEach(function (p, i) {
       if (p.kind === 'comp') {
-        svg += '<circle cx="' + X(p.x).toFixed(1) + '" cy="' + Y(p.y).toFixed(1) + '" r="3" fill="#8a8f8c"><title>Trading comp: TVL ' + tick(Math.pow(10, p.x)) + ', market cap ' + tick(Math.pow(10, p.y)) + '</title></circle>';
+        svg += '<circle cx="' + X(p.x).toFixed(1) + '" cy="' + Y(p.y).toFixed(1) + '" r="3" fill="#8a8f8c"><title>' + (p.name || 'Trading comp') + ': TVL ' + tick(Math.pow(10, p.x)) + ', market cap ' + tick(Math.pow(10, p.y)) + '</title></circle>';
       } else {
         var col = econ(p.row).verdict === 'FARM' ? '#0f7a5a' : econ(p.row).verdict === 'THIN' ? '#c9a227' : '#b23b2e';
         svg += '<circle class="dot" data-slug="' + p.row.slug + '" cx="' + X(p.x).toFixed(1) + '" cy="' + Y(p.y).toFixed(1) + '" r="4" fill="' + col + '"><title>' + p.row.name + ': TVL ' + tick(p.row.tvl_usd) + ', launch value ' + tick(p.row.launch_value_usd) + ', odds ' + Math.round(p.row.launch_odds * 100) + '% — click for detail</title></circle>';
@@ -398,6 +398,54 @@
   }
   var dialog = el('dialog', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title' });
   dialog.addEventListener('close', function () { state.selected = null; writeHash(); });
+  function peersSection(row) {
+    var m = DATA.model;
+    function mult(tvl) { return Math.pow(10, m.intercept + m.slope * Math.log10(Math.max(1, tvl))) / tvl; }
+    var scored = DATA.comps.map(function (c) {
+      var same = (c.category || 'Other') === (row.category || 'Other');
+      return { c: c, same: same, dist: Math.abs(Math.log10(c.tvl) - Math.log10(row.tvl_usd)) };
+    });
+    scored.sort(function (a, b) { return (b.same - a.same) || (a.dist - b.dist) || (a.c.name < b.c.name ? -1 : a.c.name > b.c.name ? 1 : 0); });
+    var thead = el('thead', null, el('tr', null, ['Token', 'TVL', 'Market cap', 'Cap / TVL', 'Model multiple'].map(function (h) { return el('th', { scope: 'col', text: h }); })));
+    var tbody = el('tbody');
+    scored.slice(0, 7).forEach(function (s) {
+      tbody.appendChild(el('tr', null,
+        el('td', { text: s.c.name + (s.same ? '' : ' (other category)') }),
+        el('td', { class: 'num', text: usd(s.c.tvl) }),
+        el('td', { class: 'num', text: usd(s.c.mcap) }),
+        el('td', { class: 'num', text: 'x' + (s.c.mcap / s.c.tvl).toFixed(2) }),
+        el('td', { class: 'num', text: 'x' + mult(s.c.tvl).toFixed(2) })));
+    });
+    return el('section', { class: 'detail-section' },
+      el('h3', { text: 'Nearest priced peers' }),
+      el('div', { class: 'table-wrap' }, el('table', { class: 'ladder' }, thead, tbody)),
+      el('p', { class: 'sub', text: 'The 7 trading protocols closest to this one: same category first, then nearest TVL. Cap / TVL is the recorded fact; model multiple is what the fitted curve says at that TVL. The curve is fitted on all ' + DATA.comps.length + ' such comps.' }));
+  }
+  function sensitivitySection(row) {
+    var caps = [1000, 3000, 10000, 30000];
+    var shares = [0.035, 0.07, 0.14];
+    var hz = state.sim.horizon * 7;
+    var gas = Math.round(row.gas_per_tx_usd * 6 * state.sim.gas * 100) / 100;
+    function net(cap, share) {
+      var slice = row.expected_value_usd * share * cap * row.hold_days / (row.tvl_usd * hz);
+      var opp = Math.round(cap * 0.04 * (row.hold_days / 365) * 100) / 100;
+      return Math.round((slice - gas - opp) * 100) / 100;
+    }
+    var thead = el('thead', null, el('tr', null, [el('th', { scope: 'col', text: 'Deposit / drop share' })].concat(shares.map(function (s) { return el('th', { scope: 'col', text: (s * 100).toFixed(1) + '%' }); }))));
+    var tbody = el('tbody');
+    caps.forEach(function (cap) {
+      var cells = [el('td', { text: '$' + cap.toLocaleString('en-US') })];
+      shares.forEach(function (s) {
+        var n = net(cap, s);
+        cells.push(el('td', { class: 'num ' + (n >= 0 ? 'pos' : 'neg'), text: money(n) }));
+      });
+      tbody.appendChild(el('tr', null, cells));
+    });
+    return el('section', { class: 'detail-section' },
+      el('h3', { text: 'Net by deposit and drop share' }),
+      el('div', { class: 'table-wrap' }, el('table', { class: 'ladder' }, thead, tbody)),
+      el('p', { class: 'sub', text: 'Net after gas and the 4% T-bill cost, at the same ' + state.sim.horizon + '-week horizon and gas x' + state.sim.gas + ' as the simulator above. The farm plan was written for the $' + SIM0.capital_usd.toLocaleString('en-US') + ' ticket at a 10% drop share.' }));
+  }
   function openDetail(slug) {
     var row = DATA.rows.filter(function (r) { return r.slug === slug; })[0];
     if (!row) return;
@@ -421,6 +469,19 @@
         el('div', null, el('span', { text: 'Implied value (odds-weighted)' }), el('b', { class: 'num', text: usd(row.implied_value_usd) })),
         el('div', null, el('span', { text: 'Printed range P10–P90' }), el('b', { class: 'num', text: usd(row.implied_value_usd / DATA.validation.loo_p90) + ' – ' + usd(row.implied_value_usd / DATA.validation.loo_p10) })),
         el('div', null, el('span', { text: 'Verdict, this scenario' }), el('b', { class: 'num', text: e.verdict })))));
+    var proj = Math.round(row.tvl_usd * row.growth_multiplier);
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'How the figure is made' }),
+      el('div', { class: 'equation' },
+        el('div', null, el('span', { text: 'TVL (DeFiLlama, ' + DATA.as_of + ')' }), el('b', { class: 'num', text: usd(row.tvl_usd) })),
+        el('div', null, el('span', { text: '2-week projection (' + pct(row.change_7d) + ' in 7d, x' + row.growth_multiplier.toFixed(3) + ')' }), el('b', { class: 'num', text: usd(proj) })),
+        el('div', null, el('span', { text: 'Size curve (log10 mcap = ' + DATA.model.intercept.toFixed(3) + ' + ' + DATA.model.slope.toFixed(3) + ' x log10 TVL)' }), el('b', { class: 'num', text: usd(row.curve_value_usd) })),
+        el('div', null, el('span', { text: 'Seasoning (age ' + age(row.age_days) + ')' }), el('b', { class: 'num', text: 'x' + row.maturity_multiplier.toFixed(3) + ' -> ' + usd(row.launch_value_usd) })),
+        el('div', null, el('span', { text: 'Token odds' }), el('b', { class: 'num', text: 'x' + row.launch_odds.toFixed(3) + ' -> ' + usd(row.implied_value_usd) })),
+        el('div', null, el('span', { text: 'Fitted multiple at $100M TVL' }), el('b', { class: 'num', text: 'x' + row.base_multiple.toFixed(3) })),
+        el('div', null, el('span', { text: 'Rank across 200 bootstrap refits' }), el('b', { class: 'num', text: '#' + row.rank_lo + '–' + row.rank_hi + ' (this rank #' + row.rank + ')' }))),
+      el('p', { class: 'sub', text: 'Read it as: TVL, projected 2 weeks from the 7-day change, through the size curve, times seasoning, is the launch value; launch value times odds is the implied value. Every factor is fitted from this snapshot’s own trading comps — no protocol name is special-cased. The bootstrap refits the curve 200 times on resampled comps (fixed seed), so the rank range shows how stable this rank is, not a promise.' })));
+    dialog.appendChild(peersSection(row));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Economics — this scenario' }),
       el('div', { class: 'equation' },
@@ -432,6 +493,7 @@
         el('div', null, el('span', { text: 'Net / hour (' + e.hours.toFixed(2) + 'h of work)' }), el('b', { class: 'num', text: money(e.nph) + '/h' })),
         el('div', null, el('span', { text: 'Pays from' }), el('b', { class: 'num', text: pays }))),
       el('p', { class: 'sub', text: 'Change the ticket, share, horizon or gas in the simulator above and these numbers move with it. The farm plan below was written for the $' + SIM0.capital_usd.toLocaleString('en-US') + ' ticket.' })));
+    dialog.appendChild(sensitivitySection(row));
     var cal = el('ol', { class: 'timeline' });
     cal.appendChild(el('li', null, el('b', { text: 'Day 0 — set up' }), el('span', { class: 'sub', text: 'Fresh wallet, first deposit of $' + state.sim.capital.toLocaleString('en-US') + ' (15 min).' })));
     cal.appendChild(el('li', null, el('b', { text: 'Day 0–3 — second action' }), el('span', { class: 'sub', text: 'A different qualifying action: swap, vote or second deposit (10 min).' })));
