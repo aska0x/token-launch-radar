@@ -100,6 +100,7 @@
     if (p.get('chain')) state.chain = p.get('chain');
     if (p.get('watch') === '1') state.watch = true;
     if (p.get('verdict')) state.verdict = p.get('verdict');
+    if (p.get('sort') && ['implied', 'name', 'tvl', 'growth', 'age', 'odds', 'net'].indexOf(p.get('sort')) >= 0) state.sort = p.get('sort');
   }
   function writeHash() {
     var p = new URLSearchParams();
@@ -108,6 +109,7 @@
     if (state.chain !== 'all') p.set('chain', state.chain);
     if (state.watch) p.set('watch', '1');
     if (state.verdict !== 'all') p.set('verdict', state.verdict);
+    if (state.sort !== 'implied') p.set('sort', state.sort);
     if (state.selected) p.set('p', state.selected);
     var s = p.toString();
     window.history.replaceState(null, '', s ? '#' + s : window.location.pathname + window.location.search);
@@ -158,6 +160,19 @@
         el('div', { class: 'fact' }, el('span', { text: 'Walk-forward median miss' }), el('b', { text: 'x' + v.time_split_median_miss.toFixed(2) + ' (n=' + v.time_split_n_test + ')' })),
         el('div', { class: 'fact' }, el('span', { text: 'Token odds, Brier (10-fold / walk-forward)' }), el('b', { text: v.odds_brier_10fold.toFixed(3) + ' / ' + v.odds_brier_wf.toFixed(3) }))
       ));
+  }
+  function kpiStrip() {
+    var v = DATA.validation, vc = verdictCounts();
+    var ladders = DATA.value_ladder.concat(DATA.odds_ladder);
+    var kept = ladders.filter(function (r) { return r.status === 'kept'; }).length;
+    var tested = ladders.filter(function (r) { return r.status !== 'baseline'; }).length;
+    return el('section', { class: 'kpi' },
+      el('div', { class: 'kpi-card' }, el('span', { text: 'Walk-forward miss' }), el('b', { text: 'x' + v.time_split_median_miss.toFixed(2) + ' · n=' + v.time_split_n_test })),
+      el('div', { class: 'kpi-card' }, el('span', { text: 'Range honest' }), el('b', { text: 'P10–P90 ' + Math.round(v.loo_cov_p10p90 * 100) + '% · P25–P75 ' + Math.round(v.loo_cov_p25p75 * 100) + '%' })),
+      el('div', { class: 'kpi-card' }, el('span', { text: 'Token odds, Brier' }), el('b', { text: v.odds_brier_10fold.toFixed(3) + ' / ' + v.odds_brier_wf.toFixed(3) })),
+      el('div', { class: 'kpi-card' }, el('span', { text: 'Terms that survived' }), el('b', { text: kept + ' of ' + tested + ' tested kept' })),
+      el('div', { class: 'kpi-card' }, el('span', { text: 'Worth farming' }), el('b', { text: vc.FARM + ' of ' + DATA.board_size + ' rows' })),
+      el('div', { class: 'kpi-card' }, el('span', { text: 'Watchlist ranked' }), el('b', { text: DATA.watchlist_size + ' / 40' })));
   }
   function ledgerStrip() {
     var total = DATA.ledger_total;
@@ -290,6 +305,9 @@
     var watchBtn = el('button', { type: 'button', 'aria-pressed': state.watch ? 'true' : 'false', text: state.watch ? 'Watchlist only: on' : 'Watchlist only', onclick: function () { state.watch = !state.watch; writeHash(); render(); } });
     var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; render(); } });
     var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; render(); } });
+    var list = rows();
+    var sumTvl = list.reduce(function (a, r) { return a + r.tvl_usd; }, 0);
+    var sumImp = list.reduce(function (a, r) { return a + r.implied_value_usd; }, 0);
     return el('div', { class: 'controls' },
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), catSel),
@@ -297,7 +315,7 @@
       el('div', { class: 'field' }, el('label', { for: 'verdict', text: 'Verdict' }), verSel),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Watchlist' }), watchBtn),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
-      el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown · tick a row to compare two' : DATA.live.length + ' live-token protocols' }));
+      el('span', { class: 'count', text: state.tab === 'pre-token' ? list.length + ' of ' + DATA.board_size + ' rows · ' + usd(sumTvl) + ' TVL · ' + usd(sumImp) + ' implied · tick a row to compare two' : DATA.live.length + ' live-token protocols' }));
   }
   function sortHeader(key, label) {
     return el('th', { scope: 'col' }, el('button', { type: 'button', onclick: function () { if (state.sort === key) state.dir = -state.dir; else { state.sort = key; state.dir = -1; } render(); } }, label, state.sort === key ? el('span', { 'aria-hidden': 'true', text: state.dir < 0 ? ' v' : ' ^' }) : null));
@@ -326,14 +344,15 @@
         el('td', null, el('div', { class: 'implied' }, el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })), el('span', { class: 'num', text: usd(r.implied_value_usd) }))),
         el('td', { class: 'num ' + (e.nph >= 0 ? 'pos' : 'neg'), text: money(e.nph) + '/h' }),
         el('td', null, el('span', { class: 'status verdict-' + e.verdict.toLowerCase(), text: e.verdict })),
+        el('td', { class: 'num plan', text: r.farm_steps.length + ' steps · ' + e.hours.toFixed(1) + ' h · ' + r.hold_days + ' d' }),
         el('td', null, cb)
       );
       tbody.appendChild(tr);
     });
     var wrap = el('div');
     wrap.appendChild(el('div', { class: 'panel' }, el('div', { class: 'table-wrap' }, el('table', null,
-      el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. Implied value is odds-weighted (launch value x odds). Net/hour follows the simulator above. Select a row for its model, farm calendar and farm plan.' }),
-      el('thead', null, el('tr', null, sortHeader('implied', 'Rank'), sortHeader('name', 'Protocol'), sortHeader('tvl', 'TVL'), sortHeader('growth', '7d'), sortHeader('age', 'Age'), sortHeader('odds', 'Odds'), sortHeader('implied', 'Implied value'), sortHeader('net', 'Net / hour'), el('th', { scope: 'col', text: 'Verdict' }), el('th', { scope: 'col', text: 'Compare' }))),
+      el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. Implied value is odds-weighted (launch value x odds). Net/hour follows the simulator above. The Farm plan column is the plan in steps, work hours and hold days. Select a row for its model, farm calendar and farm plan.' }),
+      el('thead', null, el('tr', null, sortHeader('implied', 'Rank'), sortHeader('name', 'Protocol'), sortHeader('tvl', 'TVL'), sortHeader('growth', '7d'), sortHeader('age', 'Age'), sortHeader('odds', 'Odds'), sortHeader('implied', 'Implied value'), sortHeader('net', 'Net / hour'), el('th', { scope: 'col', text: 'Verdict' }), el('th', { scope: 'col', text: 'Farm plan' }), el('th', { scope: 'col', text: 'Compare' }))),
       tbody))));
     if (state.compare.length === 2) wrap.appendChild(comparePanel());
     return wrap;
@@ -468,7 +487,9 @@
         el('div', null, el('span', { text: 'Launch value' }), el('b', { class: 'num', text: usd(row.launch_value_usd) })),
         el('div', { class: 'hl' }, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: usd(row.implied_value_usd) })),
         el('div', null, el('span', { text: 'P10–P90 range' }), el('b', { class: 'num', text: usd(row.implied_value_usd / DATA.validation.loo_p90) + ' – ' + usd(row.implied_value_usd / DATA.validation.loo_p10) })),
-        el('div', null, el('span', { text: 'Verdict' }), el('b', { class: 'num', text: e.verdict })))));
+        el('div', null, el('span', { text: 'Verdict' }), el('b', { class: 'num', text: e.verdict })),
+        el('div', null, el('span', { text: 'Net / hour' }), el('b', { class: 'num ' + (e.nph >= 0 ? 'pos' : 'neg'), text: money(e.nph) + '/h' })),
+        el('div', null, el('span', { text: 'Expected drop' }), el('b', { class: 'num', text: usd(e.slice) })))));
     var proj = Math.round(row.tvl_usd * row.growth_multiplier);
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'How the figure is made' }),
@@ -523,6 +544,7 @@
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
     shell.appendChild(lede());
+    shell.appendChild(kpiStrip());
     shell.appendChild(ledgerStrip());
     shell.appendChild(integrityStrip());
     shell.appendChild(evidence());

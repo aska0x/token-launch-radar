@@ -62,6 +62,12 @@ a { color: var(--accent); }
 .fact b { font-family: var(--font-num); font-size: 15px; font-weight: 500; }
 .fact span { color: var(--muted); font-size: 13px; }
 
+.kpi { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--step-3); margin-top: var(--step-4); }
+.kpi-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); padding: var(--step-3) var(--step-4); display: grid; gap: 2px; }
+.kpi-card span { color: var(--muted); font-size: 12px; }
+.kpi-card b { font-family: var(--font-num); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.plan { font-size: 12px; }
+
 .controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--step-3); padding: var(--step-4) 0; border-top: 1px solid var(--border); }
 .field { display: grid; gap: var(--step-1); }
 .field label { color: var(--muted); font-size: 12px; }
@@ -124,7 +130,7 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 8%
 .close { flex: none; min-width: 32px; min-height: 28px; padding: 0 var(--step-2); white-space: nowrap; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface); }
 .detail h2 { margin-top: 0; }
 .detail .sub { margin-top: var(--step-1); }
-.detail-section { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+.detail-section { margin-top: 6px; padding-top: 4px; border-top: 1px solid var(--border); }
 .detail-section h3 { margin-bottom: 2px; font-size: 15px; }
 .equation { display: grid; gap: var(--step-2); font-family: var(--font-num); font-size: 13px; }
 .equation div { display: flex; justify-content: space-between; gap: var(--step-3); }
@@ -137,10 +143,10 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 8%
    implied value, the figure breakdown and as many farm steps as possible
    must fit above the fold. Two-column implied value, compact rows, and the
    cost/time flowing inline after each step's text. */
-.detail .equation { gap: 2px; font-size: 12px; }
+.detail .equation { gap: 1px; font-size: 12px; }
 .detail .equation.cols2 { grid-template-columns: 1fr 1fr; column-gap: var(--step-4); }
 .detail .equation.cols2 .hl { grid-column: 1 / -1; font-size: 13px; border-top: 1px solid var(--border); padding-top: 3px; }
-.detail .steps { gap: 2px; font-size: 12px; line-height: 1.35; }
+.detail .steps { gap: 1px; font-size: 12px; line-height: 1.3; }
 .detail .steps b { display: inline; }
 .detail .steps .cost { font-size: 11px; }
 
