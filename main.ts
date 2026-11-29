@@ -90,7 +90,7 @@ function main(): void {
   mkdirSync(output, { recursive: true });
   const written: string[] = [];
 
-  writeFileSync(join(output, 'board.json'), `${JSON.stringify({ rows: board }, null, 2)}\n`);
+  writeFileSync(join(output, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
   written.push('board.json');
 
   writeFileSync(join(output, 'data.js'), dataScript(radar));
