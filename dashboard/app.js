@@ -469,6 +469,24 @@
         el('div', null, el('span', { text: 'Implied value (odds-weighted)' }), el('b', { class: 'num', text: usd(row.implied_value_usd) })),
         el('div', null, el('span', { text: 'Printed range P10–P90' }), el('b', { class: 'num', text: usd(row.implied_value_usd / DATA.validation.loo_p90) + ' – ' + usd(row.implied_value_usd / DATA.validation.loo_p10) })),
         el('div', null, el('span', { text: 'Verdict, this scenario' }), el('b', { class: 'num', text: e.verdict })))));
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'Farm plan' }),
+      el('ol', { class: 'steps' }, (row.farm_steps || []).map(function (s) {
+        var at = s.indexOf(' Cost: ');
+        return el('li', null, el('b', { text: at >= 0 ? s.slice(0, at) : s }), el('span', { class: 'cost', text: at >= 0 ? s.slice(at + 1) : '' }));
+      }))));
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'Economics — this scenario' }),
+      el('div', { class: 'equation' },
+        el('div', null, el('span', { text: 'Ticket / drop share / horizon' }), el('b', { class: 'num', text: '$' + state.sim.capital.toLocaleString('en-US') + ' / ' + Math.round(state.sim.share * 100) + '% / ' + state.sim.horizon + ' wk' })),
+        el('div', null, el('span', { text: 'Expected slice' }), el('b', { class: 'num', text: usd(e.slice) })),
+        el('div', null, el('span', { text: 'Gas (6 tx)' }), el('b', { class: 'num', text: '$' + e.gas.toFixed(2) })),
+        el('div', null, el('span', { text: 'T-bill cost of locked capital' }), el('b', { class: 'num', text: '$' + e.opp.toFixed(2) })),
+        el('div', null, el('span', { text: 'Net' }), el('b', { class: 'num', text: money(e.net) })),
+        el('div', null, el('span', { text: 'Net / hour (' + e.hours.toFixed(2) + 'h of work)' }), el('b', { class: 'num', text: money(e.nph) + '/h' })),
+        el('div', null, el('span', { text: 'Pays from' }), el('b', { class: 'num', text: pays }))),
+      el('p', { class: 'sub', text: 'Change the ticket, share, horizon or gas in the simulator above and these numbers move with it. The farm plan above was written for the $' + SIM0.capital_usd.toLocaleString('en-US') + ' ticket.' })));
+    dialog.appendChild(sensitivitySection(row));
     var proj = Math.round(row.tvl_usd * row.growth_multiplier);
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'How the figure is made' }),
@@ -482,18 +500,6 @@
         el('div', null, el('span', { text: 'Rank across 200 bootstrap refits' }), el('b', { class: 'num', text: '#' + row.rank_lo + '–' + row.rank_hi + ' (this rank #' + row.rank + ')' }))),
       el('p', { class: 'sub', text: 'Read it as: TVL, projected 2 weeks from the 7-day change, through the size curve, times seasoning, is the launch value; launch value times odds is the implied value. Every factor is fitted from this snapshot’s own trading comps — no protocol name is special-cased. The bootstrap refits the curve 200 times on resampled comps (fixed seed), so the rank range shows how stable this rank is, not a promise.' })));
     dialog.appendChild(peersSection(row));
-    dialog.appendChild(el('section', { class: 'detail-section' },
-      el('h3', { text: 'Economics — this scenario' }),
-      el('div', { class: 'equation' },
-        el('div', null, el('span', { text: 'Ticket / drop share / horizon' }), el('b', { class: 'num', text: '$' + state.sim.capital.toLocaleString('en-US') + ' / ' + Math.round(state.sim.share * 100) + '% / ' + state.sim.horizon + ' wk' })),
-        el('div', null, el('span', { text: 'Expected slice' }), el('b', { class: 'num', text: usd(e.slice) })),
-        el('div', null, el('span', { text: 'Gas (6 tx)' }), el('b', { class: 'num', text: '$' + e.gas.toFixed(2) })),
-        el('div', null, el('span', { text: 'T-bill cost of locked capital' }), el('b', { class: 'num', text: '$' + e.opp.toFixed(2) })),
-        el('div', null, el('span', { text: 'Net' }), el('b', { class: 'num', text: money(e.net) })),
-        el('div', null, el('span', { text: 'Net / hour (' + e.hours.toFixed(2) + 'h of work)' }), el('b', { class: 'num', text: money(e.nph) + '/h' })),
-        el('div', null, el('span', { text: 'Pays from' }), el('b', { class: 'num', text: pays }))),
-      el('p', { class: 'sub', text: 'Change the ticket, share, horizon or gas in the simulator above and these numbers move with it. The farm plan below was written for the $' + SIM0.capital_usd.toLocaleString('en-US') + ' ticket.' })));
-    dialog.appendChild(sensitivitySection(row));
     var cal = el('ol', { class: 'timeline' });
     cal.appendChild(el('li', null, el('b', { text: 'Day 0 — set up' }), el('span', { class: 'sub', text: 'Fresh wallet, first deposit of $' + state.sim.capital.toLocaleString('en-US') + ' (15 min).' })));
     cal.appendChild(el('li', null, el('b', { text: 'Day 0–3 — second action' }), el('span', { class: 'sub', text: 'A different qualifying action: swap, vote or second deposit (10 min).' })));
@@ -510,12 +516,6 @@
         el('h3', { text: 'What could kill this farm' }),
         el('p', { class: 'sub', text: 'No red flag in the snapshot data for this protocol — that is not a guarantee, only an absence of a warning in these fields.' })));
     }
-    dialog.appendChild(el('section', { class: 'detail-section' },
-      el('h3', { text: 'Farm plan' }),
-      el('ol', { class: 'steps' }, (row.farm_steps || []).map(function (s) {
-        var at = s.indexOf(' Cost: ');
-        return el('li', null, el('b', { text: at >= 0 ? s.slice(0, at) : s }), el('span', { class: 'cost', text: at >= 0 ? s.slice(at + 1) : '' }));
-      }))));
     if (typeof dialog.showModal === 'function') { if (!dialog.open) dialog.showModal(); }
     else dialog.setAttribute('open', '');
   }
