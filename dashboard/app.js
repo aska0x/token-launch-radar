@@ -459,21 +459,32 @@
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: function () { dialog.close(); } })));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value' }),
-      el('div', { class: 'equation' },
+      el('div', { class: 'equation cols2' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { class: 'num', text: usd(row.tvl_usd) })),
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: pct(row.change_7d) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: age(row.age_days) })),
         el('div', null, el('span', { text: 'Category token share' }), el('b', { class: 'num', text: Math.round(row.cat_token_share * 100) + '%' })),
         el('div', null, el('span', { text: 'Launch odds' }), el('b', { class: 'num', text: (row.launch_odds * 100).toFixed(1) + '%' })),
-        el('div', null, el('span', { text: 'Launch value (if it launches)' }), el('b', { class: 'num', text: usd(row.launch_value_usd) })),
-        el('div', null, el('span', { text: 'Implied value (odds-weighted)' }), el('b', { class: 'num', text: usd(row.implied_value_usd) })),
-        el('div', null, el('span', { text: 'Printed range P10–P90' }), el('b', { class: 'num', text: usd(row.implied_value_usd / DATA.validation.loo_p90) + ' – ' + usd(row.implied_value_usd / DATA.validation.loo_p10) })),
-        el('div', null, el('span', { text: 'Verdict, this scenario' }), el('b', { class: 'num', text: e.verdict })))));
+        el('div', null, el('span', { text: 'Launch value' }), el('b', { class: 'num', text: usd(row.launch_value_usd) })),
+        el('div', { class: 'hl' }, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: usd(row.implied_value_usd) })),
+        el('div', null, el('span', { text: 'P10–P90 range' }), el('b', { class: 'num', text: usd(row.implied_value_usd / DATA.validation.loo_p90) + ' – ' + usd(row.implied_value_usd / DATA.validation.loo_p10) })),
+        el('div', null, el('span', { text: 'Verdict' }), el('b', { class: 'num', text: e.verdict })))));
+    var proj = Math.round(row.tvl_usd * row.growth_multiplier);
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'How the figure is made' }),
+      el('div', { class: 'equation' },
+        el('div', null, el('span', { text: 'TVL (DeFiLlama, ' + DATA.as_of + ')' }), el('b', { class: 'num', text: usd(row.tvl_usd) })),
+        el('div', null, el('span', { text: '2-week projection (' + pct(row.change_7d) + ' in 7d, x' + row.growth_multiplier.toFixed(3) + ')' }), el('b', { class: 'num', text: usd(proj) })),
+        el('div', null, el('span', { text: 'Size curve (log10 mcap = ' + DATA.model.intercept.toFixed(3) + ' + ' + DATA.model.slope.toFixed(3) + ' x log10 TVL)' }), el('b', { class: 'num', text: usd(row.curve_value_usd) })),
+        el('div', null, el('span', { text: 'Seasoning (age ' + age(row.age_days) + ')' }), el('b', { class: 'num', text: 'x' + row.maturity_multiplier.toFixed(3) + ' -> ' + usd(row.launch_value_usd) })),
+        el('div', null, el('span', { text: 'Token odds' }), el('b', { class: 'num', text: 'x' + row.launch_odds.toFixed(3) + ' -> ' + usd(row.implied_value_usd) })),
+        el('div', null, el('span', { text: 'Fitted multiple at $100M TVL' }), el('b', { class: 'num', text: 'x' + row.base_multiple.toFixed(3) })),
+        el('div', null, el('span', { text: 'Rank across 200 bootstrap refits' }), el('b', { class: 'num', text: '#' + row.rank_lo + '–' + row.rank_hi + ' (this rank #' + row.rank + ')' })))));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),
       el('ol', { class: 'steps' }, (row.farm_steps || []).map(function (s) {
         var at = s.indexOf(' Cost: ');
-        return el('li', null, el('b', { text: at >= 0 ? s.slice(0, at) : s }), el('span', { class: 'cost', text: at >= 0 ? s.slice(at + 1) : '' }));
+        return el('li', null, el('b', { text: at >= 0 ? s.slice(0, at) : s }), ' ', el('span', { class: 'cost', text: at >= 0 ? s.slice(at + 1) : '' }));
       }))));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Economics — this scenario' }),
@@ -487,18 +498,6 @@
         el('div', null, el('span', { text: 'Pays from' }), el('b', { class: 'num', text: pays }))),
       el('p', { class: 'sub', text: 'Change the ticket, share, horizon or gas in the simulator above and these numbers move with it. The farm plan above was written for the $' + SIM0.capital_usd.toLocaleString('en-US') + ' ticket.' })));
     dialog.appendChild(sensitivitySection(row));
-    var proj = Math.round(row.tvl_usd * row.growth_multiplier);
-    dialog.appendChild(el('section', { class: 'detail-section' },
-      el('h3', { text: 'How the figure is made' }),
-      el('div', { class: 'equation' },
-        el('div', null, el('span', { text: 'TVL (DeFiLlama, ' + DATA.as_of + ')' }), el('b', { class: 'num', text: usd(row.tvl_usd) })),
-        el('div', null, el('span', { text: '2-week projection (' + pct(row.change_7d) + ' in 7d, x' + row.growth_multiplier.toFixed(3) + ')' }), el('b', { class: 'num', text: usd(proj) })),
-        el('div', null, el('span', { text: 'Size curve (log10 mcap = ' + DATA.model.intercept.toFixed(3) + ' + ' + DATA.model.slope.toFixed(3) + ' x log10 TVL)' }), el('b', { class: 'num', text: usd(row.curve_value_usd) })),
-        el('div', null, el('span', { text: 'Seasoning (age ' + age(row.age_days) + ')' }), el('b', { class: 'num', text: 'x' + row.maturity_multiplier.toFixed(3) + ' -> ' + usd(row.launch_value_usd) })),
-        el('div', null, el('span', { text: 'Token odds' }), el('b', { class: 'num', text: 'x' + row.launch_odds.toFixed(3) + ' -> ' + usd(row.implied_value_usd) })),
-        el('div', null, el('span', { text: 'Fitted multiple at $100M TVL' }), el('b', { class: 'num', text: 'x' + row.base_multiple.toFixed(3) })),
-        el('div', null, el('span', { text: 'Rank across 200 bootstrap refits' }), el('b', { class: 'num', text: '#' + row.rank_lo + '–' + row.rank_hi + ' (this rank #' + row.rank + ')' }))),
-      el('p', { class: 'sub', text: 'Read it as: TVL, projected 2 weeks from the 7-day change, through the size curve, times seasoning, is the launch value; launch value times odds is the implied value. Every factor is fitted from this snapshot’s own trading comps — no protocol name is special-cased. The bootstrap refits the curve 200 times on resampled comps (fixed seed), so the rank range shows how stable this rank is, not a promise.' })));
     dialog.appendChild(peersSection(row));
     var cal = el('ol', { class: 'timeline' });
     cal.appendChild(el('li', null, el('b', { text: 'Day 0 — set up' }), el('span', { class: 'sub', text: 'Fresh wallet, first deposit of $' + state.sim.capital.toLocaleString('en-US') + ' (15 min).' })));
