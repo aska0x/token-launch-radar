@@ -154,7 +154,7 @@
         el('p', { class: 'sub', text: 'Model: log10(market cap) = ' + m.intercept.toFixed(3) + ' + ' + m.slope.toFixed(3) + ' x log10(TVL), fitted on ' + m.comps_n + ' trading protocols, R2 ' + m.r2.toFixed(2) + '. Fitted on market cap, not FDV.' })
       ),
       el('div', { class: 'facts' },
-        el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size })),
+        el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' of ' + DATA.watchlist_size })),
         el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) })),
         el('div', { class: 'fact' }, el('span', { text: 'Verdicts FARM / THIN / SKIP' }), el('b', { text: vc.FARM + ' / ' + vc.THIN + ' / ' + vc.SKIP })),
         el('div', { class: 'fact' }, el('span', { text: 'Best net / hour' }), el('b', { text: money(best.e.nph) + '/h · ' + best.r.name })),
@@ -174,7 +174,7 @@
       el('div', { class: 'kpi-card' }, el('span', { text: 'Token odds, Brier' }), el('b', { text: v.odds_brier_10fold.toFixed(3) + ' / ' + v.odds_brier_wf.toFixed(3) })),
       el('div', { class: 'kpi-card' }, el('span', { text: 'Terms that survived' }), el('b', { text: kept + ' of ' + tested + ' tested kept' })),
       el('div', { class: 'kpi-card' }, el('span', { text: 'Worth farming' }), el('b', { text: vc.FARM + ' of ' + DATA.board_size + ' rows' })),
-      el('div', { class: 'kpi-card' }, el('span', { text: 'Watchlist ranked' }), el('b', { text: DATA.watchlist_size + ' / 40' })));
+      el('div', { class: 'kpi-card' }, el('span', { text: 'Watchlist ranked' }), el('b', { text: DATA.watchlist_size + ' of 40' })));
   }
   function ledgerStrip() {
     var total = DATA.ledger_total;
