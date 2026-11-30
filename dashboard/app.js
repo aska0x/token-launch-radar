@@ -144,11 +144,12 @@
       el('div', { class: 'top-meta' }, el('span', { text: 'Snapshot ' + DATA.as_of }), el('span', { text: 'DefiLlama protocol index' }), el('span', { text: DATA.model_version + ' model' })));
   }
   function lede() {
-    var v = DATA.validation, m = DATA.model, vc = verdictCounts(), best = bestNetHour();
+    var v = DATA.validation, m = DATA.model, vc = verdictCounts(), best = bestNetHour(), top = DATA.rows[0], te = econ(top);
     return el('section', { class: 'lede' },
       el('div', null,
         el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by implied value' }),
         el('p', { class: 'formula-line', text: 'implied value = launch value × launch odds' }),
+        el('p', null, el('b', { text: 'Top of the board: ' }), top.name + ' is worth ' + usd(top.implied_value_usd) + ' on paper but ' + te.verdict + ' at ' + money(te.nph) + '/h — big value is not a farm when the slice does not cover costs.'),
         el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token on record. The board adds ' + DATA.off_list_size + ' above the floor, plus ' + DATA.early_size + ' below it. Implied value is odds-weighted — a model, not a promise.' }),
         el('p', { class: 'sub', text: 'Model: log10(market cap) = ' + m.intercept.toFixed(3) + ' + ' + m.slope.toFixed(3) + ' x log10(TVL), fitted on ' + m.comps_n + ' trading protocols, R2 ' + m.r2.toFixed(2) + '. Fitted on market cap, not FDV.' })
       ),
@@ -195,7 +196,8 @@
       el('h2', { text: 'Integrity — recomputed in this browser' }),
       el('div', { class: 'checks' }, it.checks.map(function (c) {
         return el('span', { class: 'check ' + (c[2] ? 'ok' : 'bad'), text: (c[2] ? '✓ ' : '✗ ') + c[0] + ': ' + c[1] });
-      })));
+      })),
+      el('p', { class: 'sub', text: 'Build check: main.ts run twice — board.json byte-identical both times. 0 protocol names in the code.' }));
   }
   function ladderTable(rows, cols, title, note) {
     var thead = el('thead', null, el('tr', null, cols.map(function (c) { return el('th', { scope: 'col', text: c }); })));
@@ -218,9 +220,9 @@
       return [(r.lo * 100).toFixed(0) + '-' + (r.hi * 100).toFixed(0) + '%', String(r.n), Math.round(r.actual * 100) + '%', Math.round(r.predicted * 100) + '%'];
     });
     var wrap = el('div');
-    wrap.appendChild(ladderTable(vt, ['Term, added in order', 'Leave-one-out', 'Walk-forward', ''], 'Out-of-sample evidence — value', 'A term is kept only if it lowers the typical miss in BOTH tests. Only the size curve survives; category, growth, years listed and chain count all fail one test. The final model adds the 2-week TVL projection and seasoning, which together improve both tests (x' + DATA.value_ladder[1].loo.toFixed(2) + '/x' + DATA.value_ladder[1].wf.toFixed(2) + ' to x' + v.loo_median_miss.toFixed(2) + '/x' + v.time_split_median_miss.toFixed(2) + ').'));
-    wrap.appendChild(ladderTable(ot, ['Term, added in order', 'Brier, 10-fold', 'Brier, walk-forward', 'Called right', ''], 'Out-of-sample evidence — token odds', 'Logistic regression on ' + DATA.odds_model.peers_n + ' dated peers (base rate ' + Math.round(DATA.odds_model.base_rate * 100) + '% have a token). Brier is the mean squared error of the predicted chance; lower is better. Years listed and the shrunk category share survive both tests; size adds a little more.'));
-    wrap.appendChild(ladderTable(ct, ['Predicted odds', 'Peers', 'Actually have a token', 'Mean prediction'], 'Is the printed range honest?', 'Calibration of the kept odds model on its ' + DATA.odds_model.peers_n + ' peers: in every bucket the share that actually has a token is close to the predicted chance. Value bands: ' + Math.round(v.loo_cov_p10p90 * 100) + '% of real caps fall inside P10–P90 (stated 80%), ' + Math.round(v.loo_cov_p25p75 * 100) + '% inside P25–P75 (stated 50%).'));
+    wrap.appendChild(ladderTable(vt, ['Term, added in order', 'Leave-one-out', 'Walk-forward', ''], 'Out-of-sample evidence — value', 'A term is kept only if it lowers the typical miss in BOTH tests. Only the size curve survives; the rest fail one test. The final model adds the 2-week TVL projection and seasoning, which together improve both tests (x' + DATA.value_ladder[1].loo.toFixed(2) + '/x' + DATA.value_ladder[1].wf.toFixed(2) + ' to x' + v.loo_median_miss.toFixed(2) + '/x' + v.time_split_median_miss.toFixed(2) + ').'));
+    wrap.appendChild(ladderTable(ot, ['Term, added in order', 'Brier, 10-fold', 'Brier, walk-forward', 'Called right', ''], 'Out-of-sample evidence — token odds', 'Logistic regression on ' + DATA.odds_model.peers_n + ' dated peers (base rate ' + Math.round(DATA.odds_model.base_rate * 100) + '% have a token). Brier is the mean squared error of the predicted chance; lower is better. Years listed and the shrunk category share survive both tests.'));
+    wrap.appendChild(ladderTable(ct, ['Predicted odds', 'Peers', 'Actually have a token', 'Mean prediction'], 'Is the printed range honest?', 'Calibration of the kept odds model on its ' + DATA.odds_model.peers_n + ' peers: actual shares track the predicted chance in every bucket. Value bands: ' + Math.round(v.loo_cov_p10p90 * 100) + '% of real caps fall inside P10–P90 (stated 80%), ' + Math.round(v.loo_cov_p25p75 * 100) + '% inside P25–P75 (stated 50%).'));
     return wrap;
   }
   function scatter(W, H, sel) {
@@ -255,7 +257,7 @@
     });
     var div = el('section', { class: 'panel strip' },
       el('h2', { text: 'TVL vs value — every protocol on one plot' }),
-      el('p', { class: 'sub', text: 'Grey dots are the ' + DATA.comps.length + ' trading comps (market cap is a fact). Coloured dots are pre-token protocols at their launch value; the green line is the fitted curve. Click a dot to open its detail. Log scales.' }));
+      el('p', { class: 'sub', text: 'Grey dots are the ' + DATA.comps.length + ' trading comps (market cap is a fact). Coloured dots are pre-token protocols at launch value; the green line is the fitted curve. Click a dot for its detail. Log scales.' }));
     var holder = el('div', { class: 'scatter', html: '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="Scatter plot of TVL against market cap or launch value">' + svg + '</svg>' });
     holder.addEventListener('click', function (e) {
       var t = e.target;
@@ -284,14 +286,14 @@
     var c5 = countsAt(5000), c25 = countsAt(25000);
     return el('section', { class: 'panel strip sim' },
       el('h2', { text: 'Scenario simulator — every verdict recomputed live' }),
-      el('p', { class: 'sub', text: 'Slice = expected value x drop share x your counted dollar-days (capital x hold days) / (TVL x horizon days). Costs are gas plus the 4% T-bill cost. FARM needs net above $0 and at least $25/hour.' }),
+      el('p', { class: 'sub', text: 'Slice = expected value x drop share x counted dollar-days / (TVL x horizon days). Costs are gas plus the 4% T-bill cost. FARM needs net above $0 and at least $25/hour.' }),
       el('div', { class: 'sim-controls' },
         el('div', { class: 'field' }, el('label', { text: 'Ticket (capital)' }), capSel),
         el('div', { class: 'field' }, el('label', { text: 'Drop share' }), el('div', { class: 'range-row' }, shareRange, shareOut)),
         el('div', { class: 'field' }, el('label', { text: 'Horizon' }), hzSel),
         el('div', { class: 'field' }, el('label', { text: 'Gas price' }), gasSel),
         el('div', { class: 'field' }, el('label', { text: 'Verdicts now' }), el('b', { class: 'num', text: vc.FARM + ' FARM / ' + vc.THIN + ' THIN / ' + vc.SKIP + ' SKIP' }))),
-      el('p', { class: 'sub', text: 'The verdict is the ticket, not just the protocol: at a $5,000 ticket only ' + c5.FARM + ' rows clear $25/hour; at $25,000, ' + c25.FARM + ' do. Board built at $' + SIM0.capital_usd.toLocaleString('en-US') + ', 10% drop share, 12-week horizon.' }));
+      el('p', { class: 'sub', text: 'The verdict is the ticket, not just the protocol: at $5,000 only ' + c5.FARM + ' rows clear $25/hour; at $25,000, ' + c25.FARM + ' do. Board built at $' + SIM0.capital_usd.toLocaleString('en-US') + ', 10% drop share, 12 weeks.' }));
   }
   function controls() {
     var cats = Array.from(new Set(DATA.rows.map(function (r) { return r.category || 'Other'; }))).sort();
@@ -337,7 +339,7 @@
       var cb = el('input', { type: 'checkbox', 'aria-label': 'Compare ' + r.name, checked: state.compare.indexOf(r.slug) >= 0 ? 'checked' : null });
       cb.addEventListener('click', function (ev) { ev.stopPropagation(); toggleCompare(r.slug, cb.checked); });
       var tr = el('tr', { 'data-selected': state.selected === r.slug ? 'true' : 'false', tabindex: '0', onclick: function () { openDetail(r.slug); }, onkeydown: function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openDetail(r.slug); } } },
-        el('td', { class: 'num', text: String(r.rank) }),
+        el('td', { class: 'num' }, el('b', { text: '#' + r.rank }), el('div', { class: 'sub', text: r.rank_lo + '–' + r.rank_hi })),
         el('td', null, el('div', { class: 'name' }, el('b', { text: r.name }), el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') + (isWatch(r) ? ' · watchlist' : '') + (r.red_flags.length ? ' · ⚑' + r.red_flags.length : '') }))),
         el('td', { class: 'num', text: usd(r.tvl_usd) }),
         el('td', { class: 'num ' + (r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg'), text: pct(r.change_7d) }),
@@ -345,16 +347,17 @@
         el('td', { class: 'num', text: Math.round(r.launch_odds * 100) + '%' }),
         el('td', null, el('div', { class: 'implied' }, el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })), el('span', { class: 'num', text: usd(r.implied_value_usd) }))),
         el('td', { class: 'num ' + (e.nph >= 0 ? 'pos' : 'neg'), text: money(e.nph) + '/h' }),
+        el('td', { class: 'num', text: e.paysFrom === null ? '—' : '$' + e.paysFrom.toLocaleString('en-US') }),
         el('td', null, el('span', { class: 'status verdict-' + e.verdict.toLowerCase(), text: e.verdict })),
-        el('td', { class: 'num plan', text: r.farm_steps.length + ' steps · ' + e.hours.toFixed(1) + ' h · ' + r.hold_days + ' d' }),
+        el('td', { class: 'plan' }, r.farm_steps.length + ' steps', el('br'), e.hours.toFixed(1) + 'h · ' + r.hold_days + 'd'),
         el('td', null, cb)
       );
       tbody.appendChild(tr);
     });
     var wrap = el('div');
     wrap.appendChild(el('div', { class: 'panel' }, el('div', { class: 'table-wrap' }, el('table', null,
-      el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. Implied value is odds-weighted. Net/hour follows the simulator below. Farm plan is steps, work hours and hold days. Select a row for its model, farm calendar and farm plan.' }),
-      el('thead', null, el('tr', null, sortHeader('implied', 'Rank'), sortHeader('name', 'Protocol'), sortHeader('tvl', 'TVL'), sortHeader('growth', '7d'), sortHeader('age', 'Age'), sortHeader('odds', 'Odds'), sortHeader('implied', 'Implied value'), sortHeader('net', 'Net / hour'), el('th', { scope: 'col', text: 'Verdict' }), el('th', { scope: 'col', text: 'Farm plan' }), el('th', { scope: 'col', text: 'Compare' }))),
+      el('caption', { class: 'sub', text: 'Strongest implied value first. Rank range is 200 bootstrap refits; Pays from is the smallest ticket covering costs. Select a row for its model and farm plan.' }),
+      el('thead', null, el('tr', null, sortHeader('implied', 'Rank'), sortHeader('name', 'Protocol'), sortHeader('tvl', 'TVL'), sortHeader('growth', '7d'), sortHeader('age', 'Age'), sortHeader('odds', 'Odds'), sortHeader('implied', 'Implied value'), sortHeader('net', 'Net / hour'), el('th', { scope: 'col', text: 'Pays from' }), el('th', { scope: 'col', text: 'Verdict' }), el('th', { scope: 'col', text: 'Farm plan' }), el('th', { scope: 'col', text: 'Compare' }))),
       tbody))));
     if (state.compare.length === 2) wrap.appendChild(comparePanel());
     return wrap;
@@ -406,15 +409,15 @@
   }
   function modelPanel() {
     var m = DATA.model, v = DATA.validation, om = DATA.odds_model;
-    var sh = DATA.rows.filter(function (r) { return r.slug === 'steakhouse-financial'; })[0];
+    var big = DATA.rows.slice().sort(function (a, b) { return b.tvl_usd - a.tvl_usd; })[0];
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula' }, 'log10(market cap) = ' + m.intercept.toFixed(3) + ' + ' + m.slope.toFixed(3) + ' x log10(TVL)  |  launch = curve(2-week TVL projection) x seasoning (0.80-1.00 over 3 years)  |  implied = launch x odds'),
-      el('p', { class: 'sub', text: 'Launch odds are a logistic regression on ' + om.peers_n + ' dated peers: log years listed and the category token share (shrunk toward the ' + Math.round(om.base_rate * 100) + '% base rate), plus log TVL. Only terms that improve both the 10-fold and the walk-forward Brier score are kept. Expected value = implied value (odds-weighted).' }),
-      el('p', { class: 'sub', text: 'Out-of-sample validation, computed from the comps in this run: leave-one-out (blind) median miss x' + v.loo_median_miss.toFixed(2) + ', ' + Math.round(v.loo_within_3x * 100) + '% within 3x, blind band P10-P90 x' + v.loo_p10.toFixed(2) + ' to x' + v.loo_p90.toFixed(2) + '; walk-forward (fit before ' + v.time_split_cutoff + ', tested on ' + v.time_split_n_test + ' later protocols) median miss x' + v.time_split_median_miss.toFixed(2) + ', ' + Math.round(v.time_split_within_3x * 100) + '% within 3x. Odds: Brier ' + v.odds_brier_10fold.toFixed(3) + ' (10-fold) and ' + v.odds_brier_wf.toFixed(3) + ' (walk-forward), ' + Math.round(v.odds_called_right_10fold * 100) + '% of peers called right.' }),
-      el('p', { class: 'sub', text: 'Why the top protocol’s odds are not 85%: ' + (sh ? 'Steakhouse Financial is a Risk Curator; only 5 of 39 Risk Curators record a token (share ' + Math.round(sh.cat_token_share * 100) + '%). Years listed alone would say about 51%; the category record pulls it to ' + Math.round(sh.launch_odds * 100) + '%.' : 'see the calibration table above.') }),
-      el('p', { class: 'sub', text: 'Limits, honestly: R2 is only ' + m.r2.toFixed(2) + ' on market cap, so the curve is a rough guide, not a price. No launch date is ever claimed. "No token on record" means DefiLlama records none, not that none exists. Young protocols have had less time to launch, so their odds are the least certain.' })
+      el('p', { class: 'sub', text: 'Launch odds are a logistic regression on ' + om.peers_n + ' dated peers: log years listed and the category token share (shrunk toward the ' + Math.round(om.base_rate * 100) + '% base rate), plus log TVL. Only terms that improve both the 10-fold and the walk-forward Brier score are kept.' }),
+      el('p', { class: 'sub', text: 'Out-of-sample validation in this run: leave-one-out (blind) median miss x' + v.loo_median_miss.toFixed(2) + ', ' + Math.round(v.loo_within_3x * 100) + '% within 3x, blind band P10-P90 x' + v.loo_p10.toFixed(2) + ' to x' + v.loo_p90.toFixed(2) + '; walk-forward (fit before ' + v.time_split_cutoff + ', tested on ' + v.time_split_n_test + ' later protocols) median miss x' + v.time_split_median_miss.toFixed(2) + ', ' + Math.round(v.time_split_within_3x * 100) + '% within 3x. Odds: Brier ' + v.odds_brier_10fold.toFixed(3) + ' (10-fold) and ' + v.odds_brier_wf.toFixed(3) + ' (walk-forward), ' + Math.round(v.odds_called_right_10fold * 100) + '% of peers called right.' }),
+      el('p', { class: 'sub', text: 'Why the biggest protocol’s odds are not 85%: ' + big.name + ' holds ' + usd(big.tvl_usd) + ' of TVL, but its category token share is ' + Math.round(big.cat_token_share * 100) + '%, so the model gives it ' + Math.round(big.launch_odds * 100) + '% odds — size alone does not make a token.' }),
+      el('p', { class: 'sub', text: 'Limits, honestly: R2 is only ' + m.r2.toFixed(2) + ' on market cap, so the curve is a rough guide, not a price. "No token on record" means DefiLlama records none, not that none exists. Young protocols’ odds are the least certain.' })
     );
   }
   var dialog = el('dialog', { class: 'detail', id: 'detail', 'aria-labelledby': 'detail-title' });
@@ -440,7 +443,7 @@
     return el('section', { class: 'detail-section' },
       el('h3', { text: 'Nearest priced peers' }),
       el('div', { class: 'table-wrap' }, el('table', { class: 'ladder' }, thead, tbody)),
-      el('p', { class: 'sub', text: 'The 7 trading protocols closest to this one: same category first, then nearest TVL. Cap / TVL is the recorded fact; model multiple is the fitted curve at that TVL.' }));
+      el('p', { class: 'sub', text: 'The 7 trading protocols closest to this one: same category first, then nearest TVL. Cap / TVL is fact; model multiple is the fitted curve at that TVL.' }));
   }
   function sensitivitySection(row) {
     var caps = [1000, 3000, 10000, 30000];
@@ -465,7 +468,7 @@
     return el('section', { class: 'detail-section' },
       el('h3', { text: 'Net by deposit and drop share' }),
       el('div', { class: 'table-wrap' }, el('table', { class: 'ladder' }, thead, tbody)),
-      el('p', { class: 'sub', text: 'Net after gas and the 4% T-bill cost, at the same horizon and gas as the simulator on the board page. The farm plan was written for the $' + SIM0.capital_usd.toLocaleString('en-US') + ' ticket at a 10% drop share.' }));
+      el('p', { class: 'sub', text: 'Net after gas and the 4% T-bill cost, at the board simulator’s horizon and gas. The farm plan was written for the $' + SIM0.capital_usd.toLocaleString('en-US') + ' ticket at a 10% drop share.' }));
   }
   // What moves the value: the same model, re-run in the browser with new
   // inputs. Proves the model is not TVL alone — growth and age move it too.
@@ -555,7 +558,7 @@
         el('div', null, el('span', { text: 'Net' }), el('b', { class: 'num', text: money(e.net) })),
         el('div', null, el('span', { text: 'Net / hour (' + e.hours.toFixed(2) + 'h of work)' }), el('b', { class: 'num', text: money(e.nph) + '/h' })),
         el('div', null, el('span', { text: 'Pays from' }), el('b', { class: 'num', text: pays }))),
-      el('p', { class: 'sub', text: 'Change the ticket, share, horizon or gas in the simulator on the board page and these numbers move with it.' })));
+      el('p', { class: 'sub', text: 'Change the simulator on the board page and these numbers move with it.' })));
     dialog.appendChild(sensitivitySection(row));
     dialog.appendChild(peersSection(row));
     dialog.appendChild(scatter(560, 200, slug));
