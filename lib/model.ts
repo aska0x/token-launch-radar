@@ -8,10 +8,12 @@
 // v3 board: 202 rows, plus a 200-refit bootstrap rank range per row, a
 // per-term "how the figure is made" breakdown, 7 nearest priced peers
 // per row (from the comps, now named), and a 10-step farm plan with a
-// test deposit, an exit rule and a farm log. The model itself is
-// unchanged from v2: same value fit, same odds (years + category share),
-// same verdicts. The ledger in buildRadar accounts for all 758
-// snapshot protocols in exactly one group.
+// TVL-scaled test deposit, an exit rule and a farm log. The value model
+// is unchanged from v2: same value fit, same odds (years + category
+// share). The farm ticket changed: 0.10% of TVL ($1K floor, $100K cap)
+// instead of a flat $10,000, so the verdicts move with the ticket. The
+// ledger in buildRadar accounts for all 758 snapshot protocols in exactly
+// one group.
 //
 // Implied value is fitted from the snapshot's own figures, in every run:
 //
@@ -41,14 +43,17 @@
 // walk-forward test (value: median miss; odds: Brier score). Everything
 // else is shown as "tested, not kept". See valueLadder / oddsLadder.
 //
-// Farm economics are per farmer, not per protocol: a farmer who deposits
-// $10,000 for `hold` days inside a 12-week horizon captures a slice of the
-// airdrop pool in proportion to counted dollar-days,
+// Farm economics are per farmer, not per protocol: a farmer deposits
+// 0.10% of a protocol's TVL (floor $1,000, cap $100,000) for `hold` days
+// inside a 12-week horizon and captures a slice of the airdrop pool in
+// proportion to counted dollar-days,
 //   slice = expected * drop_share * capital * hold / (TVL * horizon_days)
 // and pays gas plus the T-bill opportunity cost of the locked capital.
 // net/hour = net / work hours. FARM needs net/hour >= $25 and net > 0.
-// That is why the big, famous protocols are SKIP at a $10,000 ticket:
-// their slice is a few dollars against ~$16-48 of costs.
+// The ticket scales with the protocol, like the leading entries do — but
+// it cannot rescue a row whose implied value is under 9.2% of its TVL:
+// at a 10% drop share over 12 weeks the slice per dollar of ticket is
+// below the T-bill cost per dollar, so any ticket only scales the loss.
 
 export interface SnapshotProtocol {
   slug: string;
@@ -141,7 +146,7 @@ export interface OddsModel {
 }
 
 export const MODEL_VERSION = 'radar-3';
-export const SCENARIO = { capital_usd: 10000, drop_share: 0.1, horizon_weeks: 12, gas_mult: 1, tbill: 0.04, bar_per_hour: 25 };
+export const SCENARIO = { capital_pct: 0.001, capital_floor_usd: 1000, capital_cap_usd: 100000, drop_share: 0.1, horizon_weeks: 12, gas_mult: 1, tbill: 0.04, bar_per_hour: 25 };
 
 export interface FarmStep { text: string; cost: string; time: string; }
 
@@ -856,11 +861,15 @@ export interface Econ {
   verdict: 'FARM' | 'THIN' | 'SKIP'; paysFrom: number | null;
 }
 
-export function econFor(expected: number, tvl: number, hold: number, gasTx: number, scenario: typeof SCENARIO): Econ {
+export function capitalFor(tvl: number, scenario: typeof SCENARIO): number {
+  return Math.min(scenario.capital_cap_usd, Math.max(scenario.capital_floor_usd, Math.round(scenario.capital_pct * tvl)));
+}
+
+export function econFor(expected: number, tvl: number, hold: number, gasTx: number, capital: number, scenario: typeof SCENARIO): Econ {
   const horizonDays = scenario.horizon_weeks * 7;
-  const slice = expected * scenario.drop_share * scenario.capital_usd * hold / (tvl * horizonDays);
+  const slice = expected * scenario.drop_share * capital * hold / (tvl * horizonDays);
   const gas = Math.round(gasTx * 6 * scenario.gas_mult * 100) / 100;
-  const opp = Math.round(scenario.capital_usd * scenario.tbill * (hold / 365) * 100) / 100;
+  const opp = Math.round(capital * scenario.tbill * (hold / 365) * 100) / 100;
   const net = Math.round((slice - gas - opp) * 100) / 100;
   const hours = workHours(scenario.horizon_weeks);
   const netPerHour = Math.round((net / hours) * 100) / 100;
@@ -870,7 +879,7 @@ export function econFor(expected: number, tvl: number, hold: number, gasTx: numb
   return { slice: Math.round(slice * 100) / 100, gas, opp, net, hours: Math.round(hours * 100) / 100, netPerHour, verdict, paysFrom };
 }
 
-function redFlagsAndKillers(p: SnapshotProtocol, age: number | null, odds: number, econ: Econ, launch: number): { flags: string[]; killers: string[] } {
+function redFlagsAndKillers(p: SnapshotProtocol, age: number | null, odds: number, econ: Econ, launch: number, capital: number): { flags: string[]; killers: string[] } {
   const flags: string[] = [];
   const killers: string[] = [];
   const g7 = p.change_7d;
@@ -896,7 +905,7 @@ function redFlagsAndKillers(p: SnapshotProtocol, age: number | null, odds: numbe
   }
   if (econ.net <= 0) {
     flags.push('slice does not cover costs');
-    killers.push(`At the default $${SCENARIO.capital_usd.toLocaleString('en-US')} ticket the expected slice is ${fmtUsdShort(econ.slice)} against $${econ.gas + econ.opp} of gas plus T-bill cost — the farm pays the farmer nothing for the hours it takes.`);
+    killers.push(`At a $${capital.toLocaleString('en-US')} ticket (${(SCENARIO.capital_pct * 100).toFixed(2)}% of TVL) the expected slice is ${fmtUsdShort(econ.slice)} against $${econ.gas + econ.opp} of gas plus T-bill cost — the farm pays the farmer nothing for the hours it takes.`);
   }
   return { flags: flags.slice(0, 4), killers: killers.slice(0, 3) };
 }
@@ -945,9 +954,10 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
       const implied = Math.max(1, Math.round(launch * oddsVal));
       const hold = holdDaysFor(age);
       const gasTx = gasPerTx(chainOf(p));
-      const econ = econFor(implied, p.tvl_usd, hold, gasTx, SCENARIO);
-      const { flags, killers } = redFlagsAndKillers(p, age, oddsVal, econ, launch);
-      return { p, age, launch, oddsVal, catShare, implied, hold, gasTx, econ, flags, killers };
+      const capital = capitalFor(p.tvl_usd, SCENARIO);
+      const econ = econFor(implied, p.tvl_usd, hold, gasTx, capital, SCENARIO);
+      const { flags, killers } = redFlagsAndKillers(p, age, oddsVal, econ, launch, capital);
+      return { p, age, launch, oddsVal, catShare, implied, hold, gasTx, econ, flags, killers, capital };
     });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
   const boot = bootstrapRanks(points, scored);
@@ -978,7 +988,7 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
     gas_usd: s.econ.gas,
     opp_usd: s.econ.opp,
     pays_from_usd: s.econ.paysFrom,
-    capital_usd: SCENARIO.capital_usd,
+    capital_usd: s.capital,
     hold_days: s.hold,
     gas_per_tx_usd: s.gasTx,
     red_flags: s.flags,
@@ -996,7 +1006,7 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
     },
     rank_lo: boot.get(s.p.slug)!.lo,
     rank_hi: boot.get(s.p.slug)!.hi,
-    farm_steps: farmSteps(s.p, s.age, s.econ.verdict, s.launch, s.implied, s.oddsVal, s.econ, SCENARIO.capital_usd).map(stepText),
+    farm_steps: farmSteps(s.p, s.age, s.econ.verdict, s.launch, s.implied, s.oddsVal, s.econ, s.capital).map(stepText),
   }));
 }
 
@@ -1022,10 +1032,43 @@ export function radarRow(row: BoardRow): RadarRow {
   };
 }
 
+// ---- placebo: the same value fit on shuffled market caps ----
+// A noise control, not a term: the caps are shuffled with the seeded
+// PRNG, then the final predictor (OLS curve + 2-week projection +
+// seasoning) is scored the same way validateFit scores the real fit.
+// If the curve were fitting noise, the shuffled miss would be close to
+// the real one; it must be far worse. The board never changes.
+function placeboLooWf(points: Point[], snapshot: Snapshot): { loo: number; wf: number } {
+  const rng = mulberry32(0x4e4f4953); // 'NOIS', fixed seed
+  const ys = points.map((pt) => pt.y);
+  for (let i = ys.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const t = ys[i]!;
+    ys[i] = ys[j]!;
+    ys[j] = t;
+  }
+  const sh = points.map((pt, i) => ({ x: pt.x, y: ys[i]!, p: pt.p }));
+  const looMiss: number[] = [];
+  for (let i = 0; i < sh.length; i++) {
+    const rest = sh.filter((_, j) => j !== i);
+    const f = ols(rest);
+    looMiss.push(missOf(launchValue(f, sh[i]!.p, ageDays(snapshot.as_of, sh[i]!.p.listed_at), true, true), 10 ** sh[i]!.y));
+  }
+  const dated = sh.filter((pt) => pt.p.listed_at !== null).map((pt) => pt.p);
+  const cutoff = wfCutoffDate(dated);
+  const train = sh.filter((pt) => pt.p.listed_at !== null && pt.p.listed_at < cutoff);
+  const test = sh.filter((pt) => pt.p.listed_at !== null && pt.p.listed_at >= cutoff);
+  const f = ols(train.length >= 10 ? train : sh);
+  const wfMiss = test.map((pt) => missOf(launchValue(f, pt.p, ageDays(snapshot.as_of, pt.p.listed_at), true, true), 10 ** pt.y));
+  return { loo: median(looMiss), wf: median(wfMiss) };
+}
+
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const { fit, points } = fitComps(snapshot);
   const validation = validateFit(snapshot, points);
   const vLadder = valueLadder(snapshot, points);
+  const placebo = placeboLooWf(points, snapshot);
+  vLadder.push({ label: 'control: market caps shuffled (noise, must fail)', loo: Math.round(placebo.loo * 100) / 100, wf: Math.round(placebo.wf * 100) / 100, status: 'tested, not kept' });
   const oLadder = oddsLadder(snapshot);
   validation.odds_brier_10fold = Math.round(oLadder.validation.brier10 * 1000) / 1000;
   validation.odds_brier_wf = Math.round(oLadder.validation.brierWf * 1000) / 1000;

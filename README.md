@@ -46,12 +46,12 @@ Mg aska.
 - **Verdicts per farmer, not per pool.** Net = expected slice (drop
   share × dollar-days / TVL × horizon) minus gas and the 4% T-bill cost
   of locked capital. FARM needs net > $0 AND ≥ $25/hour. Default ticket
-  $10,000, 10% drop share, 12 weeks: **FARM 19, THIN 59, SKIP 124**.
+  0.10% of TVL (floor $1K, cap $100K), 10% drop share, 12 weeks: **FARM 30, THIN 56, SKIP 116**.
   Every row states "pays from $X" or "never beats a T-bill".
 - **Top 3 (implied, odds-weighted):** #1 USDD $21.4M · #2 Polymarket
   International $17.2M · #3 Veda $17.0M.
 
-## Dashboard (`dashboard/`, static, offline, 58,139 bytes < 64 KB)
+## Dashboard (`dashboard/`, static, offline, 63,650 bytes < 64 KB)
 
 Sort + filter (search, category, chain, watchlist-only, verdict), tabs
 pre-token / live-token, and a detail view per protocol: the implied

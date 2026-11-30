@@ -10,7 +10,7 @@
   if (!DATA) return;
   var app = document.getElementById('board');
   var SIM0 = DATA.scenario;
-  var state = { q: '', category: 'all', chain: 'all', watch: false, verdict: 'all', tab: 'pre-token', sort: 'implied', dir: -1, selected: null, sim: { capital: SIM0.capital_usd, share: SIM0.drop_share, horizon: SIM0.horizon_weeks, gas: SIM0.gas_mult }, compare: [] };
+  var state = { q: '', category: 'all', chain: 'all', watch: false, verdict: 'all', tab: 'pre-token', sort: 'implied', dir: -1, selected: null, sim: { capital: 0, share: SIM0.drop_share, horizon: SIM0.horizon_weeks, gas: SIM0.gas_mult }, compare: [] };
 
   function usd(n) {
     if (n === null || n === undefined || !isFinite(n)) return 'n/a';
@@ -42,17 +42,21 @@
     return node;
   }
   // ---- per-farmer economics under the simulator scenario (same formula as main.ts) ----
+  // Ticket: 0 means the board rule, 0.10% of TVL (floor $1K, cap $100K);
+  // a fixed ticket from the simulator overrides it for every row.
+  function boardCap(r) { return Math.min(SIM0.capital_cap_usd, Math.max(SIM0.capital_floor_usd, Math.round(SIM0.capital_pct * r.tvl_usd))); }
   function econ(r) {
     var s = state.sim, hz = s.horizon * 7;
-    var slice = r.expected_value_usd * s.share * s.capital * r.hold_days / (r.tvl_usd * hz);
+    var cap = s.capital > 0 ? s.capital : boardCap(r);
+    var slice = r.expected_value_usd * s.share * cap * r.hold_days / (r.tvl_usd * hz);
     var gas = Math.round(r.gas_per_tx_usd * 6 * s.gas * 100) / 100;
-    var opp = Math.round(s.capital * 0.04 * (r.hold_days / 365) * 100) / 100;
+    var opp = Math.round(cap * 0.04 * (r.hold_days / 365) * 100) / 100;
     var net = Math.round((slice - gas - opp) * 100) / 100;
     var hours = 0.67 + 0.17 * s.horizon;
     var nph = Math.round((net / hours) * 100) / 100;
     var verdict = net > 0 && nph >= 25 ? 'FARM' : net > 0 ? 'THIN' : 'SKIP';
     var coef = r.expected_value_usd * s.share * r.hold_days / (r.tvl_usd * hz) - 0.04 * (r.hold_days / 365);
-    return { slice: slice, gas: gas, opp: opp, net: net, hours: hours, nph: nph, verdict: verdict, paysFrom: coef > 0 ? Math.round(gas / coef) : null };
+    return { slice: slice, gas: gas, opp: opp, net: net, hours: hours, nph: nph, verdict: verdict, paysFrom: coef > 0 ? Math.round(gas / coef) : null, cap: cap };
   }
   function verdictCounts() {
     var c = { FARM: 0, THIN: 0, SKIP: 0 };
@@ -149,7 +153,7 @@
       el('div', null,
         el('h1', { text: DATA.watchlist_size + ' watchlist protocols, ranked by implied value' }),
         el('p', { class: 'formula-line', text: 'implied value = launch value × launch odds' }),
-        el('p', null, el('b', { text: 'Top of the board: ' }), top.name + ' is worth ' + usd(top.implied_value_usd) + ' on paper but ' + te.verdict + ' at ' + money(te.nph) + '/h — big value is not a farm when the slice does not cover costs.'),
+        el('p', null, el('b', { text: 'Top of the board: ' }), top.name + ' is worth ' + usd(top.implied_value_usd) + ' on paper and ' + te.verdict + ' at ' + money(te.nph) + '/h' + (te.verdict === 'SKIP' ? ' — big value is not a farm when the slice does not cover costs.' : ' — the slice covers costs at a TVL-scaled ticket.')),
         el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token on record. The board adds ' + DATA.off_list_size + ' above the floor, plus ' + DATA.early_size + ' below it. Implied value is odds-weighted — a model, not a promise.' }),
         el('p', { class: 'sub', text: 'Model: log10(market cap) = ' + m.intercept.toFixed(3) + ' + ' + m.slope.toFixed(3) + ' x log10(TVL), fitted on ' + m.comps_n + ' trading protocols, R2 ' + m.r2.toFixed(2) + '. Fitted on market cap, not FDV.' })
       ),
@@ -269,7 +273,7 @@
   function simulator() {
     var vc = verdictCounts();
     function opt(v, label, sel) { return el('option', { value: String(v), text: label, selected: v === sel ? 'selected' : null }); }
-    var capSel = el('select', { 'aria-label': 'Capital' }, [1000, 5000, 10000, 25000].map(function (c) { return opt(c, '$' + c.toLocaleString('en-US'), state.sim.capital); }));
+    var capSel = el('select', { 'aria-label': 'Capital' }, [0, 1000, 5000, 10000, 25000].map(function (c) { return opt(c, c === 0 ? (SIM0.capital_pct * 100).toFixed(2) + '% of TVL' : '$' + c.toLocaleString('en-US'), state.sim.capital); }));
     capSel.addEventListener('change', function () { state.sim.capital = parseInt(capSel.value, 10); render(); });
     var shareRange = el('input', { type: 'range', min: '1', max: '20', step: '1', value: String(Math.round(state.sim.share * 100)), 'aria-label': 'Airdrop share percent' });
     var shareOut = el('output', { text: Math.round(state.sim.share * 100) + '%' });
@@ -293,7 +297,7 @@
         el('div', { class: 'field' }, el('label', { text: 'Horizon' }), hzSel),
         el('div', { class: 'field' }, el('label', { text: 'Gas price' }), gasSel),
         el('div', { class: 'field' }, el('label', { text: 'Verdicts now' }), el('b', { class: 'num', text: vc.FARM + ' FARM / ' + vc.THIN + ' THIN / ' + vc.SKIP + ' SKIP' }))),
-      el('p', { class: 'sub', text: 'The verdict is the ticket, not just the protocol: at $5,000 only ' + c5.FARM + ' rows clear $25/hour; at $25,000, ' + c25.FARM + ' do. Board built at $' + SIM0.capital_usd.toLocaleString('en-US') + ', 10% drop share, 12 weeks.' }));
+      el('p', { class: 'sub', text: 'The verdict is the ticket, not just the protocol: at $5,000 only ' + c5.FARM + ' rows clear $25/hour; at $25,000, ' + c25.FARM + ' do. Board built at ' + (SIM0.capital_pct * 100).toFixed(2) + '% of TVL (floor $1K, cap $100K), 10% drop share, 12 weeks.' }));
   }
   function controls() {
     var cats = Array.from(new Set(DATA.rows.map(function (r) { return r.category || 'Other'; }))).sort();
@@ -446,9 +450,10 @@
       el('p', { class: 'sub', text: 'The 7 trading protocols closest to this one: same category first, then nearest TVL. Cap / TVL is fact; model multiple is the fitted curve at that TVL.' }));
   }
   function sensitivitySection(row) {
-    var caps = [1000, 3000, 10000, 30000];
+    var caps = [1000, 10000, 100000];
     var shares = [0.035, 0.07, 0.14];
     var hz = state.sim.horizon * 7;
+    var hrs = 0.67 + 0.17 * state.sim.horizon;
     var gas = Math.round(row.gas_per_tx_usd * 6 * state.sim.gas * 100) / 100;
     function net(cap, share) {
       var slice = row.expected_value_usd * share * cap * row.hold_days / (row.tvl_usd * hz);
@@ -460,15 +465,15 @@
     caps.forEach(function (cap) {
       var cells = [el('td', { text: '$' + cap.toLocaleString('en-US') })];
       shares.forEach(function (s) {
-        var n = net(cap, s);
-        cells.push(el('td', { class: 'num ' + (n >= 0 ? 'pos' : 'neg'), text: money(n) }));
+        var n = net(cap, s), h = Math.round((n / hrs) * 100) / 100;
+        cells.push(el('td', { class: 'num ' + (n >= 0 ? 'pos' : 'neg'), text: money(h) + '/h ' + (n > 0 && h >= 25 ? 'FARM' : n > 0 ? 'MARGINAL' : 'SKIP') }));
       });
       tbody.appendChild(el('tr', null, cells));
     });
     return el('section', { class: 'detail-section' },
-      el('h3', { text: 'Net by deposit and drop share' }),
+      el('h3', { text: 'Net / hour by deposit and drop share' }),
       el('div', { class: 'table-wrap' }, el('table', { class: 'ladder' }, thead, tbody)),
-      el('p', { class: 'sub', text: 'Net after gas and the 4% T-bill cost, at the board simulator’s horizon and gas. The farm plan was written for the $' + SIM0.capital_usd.toLocaleString('en-US') + ' ticket at a 10% drop share.' }));
+      el('p', { class: 'sub', text: 'Net after gas and the 4% T-bill cost, at the board simulator’s horizon and gas. The farm plan was written for the $' + row.capital_usd.toLocaleString('en-US') + ' ticket at a 10% drop share. FARM clears $25/hour.' }));
   }
   // What moves the value: the same model, re-run in the browser with new
   // inputs. Proves the model is not TVL alone — growth and age move it too.
@@ -485,19 +490,21 @@
       var o = oddsFor(a, row.cat_token_share, tvl);
       return [launch, o, launch * o];
     }
+    function rankOf(v) { var n = 1; DATA.rows.forEach(function (x) { if (x.implied_value_usd > v) n++; }); return n; }
     var list = [['As recorded', row.launch_value_usd, row.launch_odds, row.implied_value_usd],
       ['TVL 20% lower'].concat(scen(row.tvl_usd * 0.8, row.change_7d, age)),
       ['7-day change 0%'].concat(scen(row.tvl_usd, 0, age)),
       ['7-day change +20%'].concat(scen(row.tvl_usd, 20, age)),
       ['Six more months, no token'].concat(scen(row.tvl_usd, row.change_7d, (age === null ? 365 : age) + 182))];
-    var thead = el('thead', null, el('tr', null, ['What if', 'Launch value', 'Odds', 'Implied'].map(function (h) { return el('th', { scope: 'col', text: h }); })));
+    var thead = el('thead', null, el('tr', null, ['What if', 'Launch value', 'Odds', 'Implied', 'Rank'].map(function (h) { return el('th', { scope: 'col', text: h }); })));
     var tbody = el('tbody');
     list.forEach(function (r) {
       tbody.appendChild(el('tr', null,
         el('td', { text: r[0] }),
         el('td', { class: 'num', text: usd(r[1]) }),
         el('td', { class: 'num', text: (r[2] * 100).toFixed(1) + '%' }),
-        el('td', { class: 'num', text: usd(r[3]) })));
+        el('td', { class: 'num', text: usd(r[3]) }),
+        el('td', { class: 'num', text: '#' + (r[0] === 'As recorded' ? row.rank : rankOf(r[3])) })));
     });
     return el('section', { class: 'detail-section' },
       el('h3', { text: 'What moves the value' }),
@@ -535,7 +542,7 @@
         var at = s.indexOf(' Cost: ');
         return el('li', null, el('span', { class: 'when', text: WHEN[i] || '' }), ' ', el('b', { text: at >= 0 ? s.slice(0, at) : s }), ' ', el('span', { class: 'cost', text: at >= 0 ? s.slice(at + 1) : '' }));
       })),
-      el('p', { class: 'allin', text: 'All in: ' + (row.farm_steps || []).length + ' steps over ' + (state.sim.horizon * 7) + ' days on $' + state.sim.capital.toLocaleString('en-US') + ', net ' + money(e.net) + ', ' + money(e.nph) + ' an hour' })));
+      el('p', { class: 'allin', text: 'All in: ' + (row.farm_steps || []).length + ' steps over ' + (state.sim.horizon * 7) + ' days on $' + e.cap.toLocaleString('en-US') + ', net ' + money(e.net) + ', ' + money(e.nph) + ' an hour' })));
     dialog.appendChild(whatIfSection(row));
     var proj = Math.round(row.tvl_usd * row.growth_multiplier);
     dialog.appendChild(el('section', { class: 'detail-section' },
@@ -551,24 +558,18 @@
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Economics — this scenario' }),
       el('div', { class: 'equation' },
-        el('div', null, el('span', { text: 'Ticket / drop share / horizon' }), el('b', { class: 'num', text: '$' + state.sim.capital.toLocaleString('en-US') + ' / ' + Math.round(state.sim.share * 100) + '% / ' + state.sim.horizon + ' wk' })),
+        el('div', null, el('span', { text: 'Ticket / drop share / horizon' }), el('b', { class: 'num', text: '$' + e.cap.toLocaleString('en-US') + ' / ' + Math.round(state.sim.share * 100) + '% / ' + state.sim.horizon + ' wk' })),
         el('div', null, el('span', { text: 'Expected slice' }), el('b', { class: 'num', text: usd(e.slice) })),
         el('div', null, el('span', { text: 'Gas (6 tx)' }), el('b', { class: 'num', text: '$' + e.gas.toFixed(2) })),
         el('div', null, el('span', { text: 'T-bill cost of locked capital' }), el('b', { class: 'num', text: '$' + e.opp.toFixed(2) })),
         el('div', null, el('span', { text: 'Net' }), el('b', { class: 'num', text: money(e.net) })),
         el('div', null, el('span', { text: 'Net / hour (' + e.hours.toFixed(2) + 'h of work)' }), el('b', { class: 'num', text: money(e.nph) + '/h' })),
         el('div', null, el('span', { text: 'Pays from' }), el('b', { class: 'num', text: pays }))),
+      el('p', { class: 'sub', text: 'Arithmetic: slice = ' + usd(row.expected_value_usd) + ' x ' + Math.round(state.sim.share * 100) + '% x $' + e.cap.toLocaleString('en-US') + ' x ' + row.hold_days + 'd / (' + usd(row.tvl_usd) + ' x ' + (state.sim.horizon * 7) + 'd) = ' + usd(e.slice) + '.' }),
       el('p', { class: 'sub', text: 'Change the simulator on the board page and these numbers move with it.' })));
     dialog.appendChild(sensitivitySection(row));
     dialog.appendChild(peersSection(row));
     dialog.appendChild(scatter(560, 200, slug));
-    var cal = el('ol', { class: 'timeline' });
-    cal.appendChild(el('li', null, el('b', { text: 'Day 0 — set up' }), el('span', { class: 'sub', text: 'Fresh wallet, first deposit of $' + state.sim.capital.toLocaleString('en-US') + ' (15 min).' })));
-    cal.appendChild(el('li', null, el('b', { text: 'Day 0–3 — second action' }), el('span', { class: 'sub', text: 'A different qualifying action: swap, vote or second deposit (10 min).' })));
-    cal.appendChild(el('li', null, el('b', { text: 'Weekly, weeks 1–' + state.sim.horizon }), el('span', { class: 'sub', text: 'One qualifying action a week (10 min each) so activity is counted in more than one snapshot.' })));
-    cal.appendChild(el('li', null, el('b', { text: 'Day ' + row.hold_days + ' — hold reached' }), el('span', { class: 'sub', text: 'Earliest exit. Check the protocol’s own points page; claim only from the link it publishes, never pay to claim.' })));
-    cal.appendChild(el('li', null, el('b', { text: 'Day ' + (state.sim.horizon * 7) + ' — horizon ends' }), el('span', { class: 'sub', text: 'Re-score here: if TVL, odds or the ticket changed, the verdict may have changed too.' })));
-    dialog.appendChild(el('section', { class: 'detail-section' }, el('h3', { text: 'Farm calendar' }), cal));
     if (row.killers.length) {
       dialog.appendChild(el('section', { class: 'detail-section' },
         el('h3', { text: 'What could kill this farm' }),
